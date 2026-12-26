@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="Ridge Rush — ein modernes 2D-Hill-Climb-Rennspiel im Comic-Vektor-Look mit Planck.js-Physik und PWA-Support.">
+  <meta name="theme-color" content="#5bb5f5">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ridge Rush">
+
+  <title>Ridge Rush</title>
+
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <!-- Early In-App Error Banner (for mobile debugging without PC DevTools) -->
+  <div id="error-banner" class="error-banner" role="alert" hidden>
+    <div class="error-card">
+      <div class="error-header">
+        <span class="error-badge">FEHLER</span>
+        <strong id="error-title">Unerwarteter Fehler</strong>
+      </div>
+      <pre id="error-details" class="error-details"></pre>
+      <div class="error-actions">
+        <button id="error-copy" type="button" class="btn btn-amber btn-sm">Kopieren</button>
+        <button id="error-reload" type="button" class="btn btn-green btn-sm">Neu laden</button>
+        <button id="error-close" type="button" class="btn btn-light btn-sm">Schließen</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var banner = document.getElementById('error-banner');
+      var titleEl = document.getElementById('error-title');
+      var detailsEl = document.getElementById('error-details');
+      var copyBtn = document.getElementById('error-copy');
+      var reloadBtn = document.getElementById('error-reload');
+      var closeBtn = document.getElementById('error-close');
+      var lastReport = '';
+
+      function showError(title, details) {
+        try {
+          titleEl.textContent = title || 'Laufzeitfehler';
+          lastReport = details ? String(details) : 'Keine weiteren Details verfügbar.';
+          detailsEl.textContent = lastReport;
+          banner.hidden = false;
+        } catch (_) {
+          // Last-resort fallback
+        }
+      }
+
+      window.__showRidgeRushError = showError;
+
+      window.addEventListener('error', function (event) {
+        var msg = event && event.message ? event.message : 'Unbekannter Script-Fehler';
+        var loc = '';
+        if (event && event.filename) {
+          loc = '\nDatei: ' + event.filename + (event.lineno ? ':' + event.lineno : '') + (event.colno ? ':' + event.colno : '');
+        }
+        var stack = event && event.error && event.error.stack ? '\n\n' + String(event.error.stack).slice(0, 600) : '';
+        showError('JavaScript-Fehler', msg + loc + stack);
+      });
+
+      window.addEventListener('unhandledrejection', function (event) {
+        var reason = event ? event.reason : 'Unbekannte Rejection';
+        var text = reason && reason.stack ? reason.message + '\n\n' + String(reason.stack).slice(0, 600) : String(reason);
+        showError('Promise-Fehler', text);
+      });
+
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+          var payload = (titleEl.textContent || '') + '\n' + lastReport;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(payload).then(function () {
+              copyBtn.textContent = 'Kopiert!';
+              setTimeout(function () { copyBtn.textContent = 'Kopieren'; }, 1600);
+            }).catch(function () {
+              fallbackCopy(payload);
+            });
+          } else {
+            fallbackCopy(payload);
+          }
+        });
+      }
+
+      function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          document.execCommand('copy');
+          copyBtn.textContent = 'Kopiert!';
+          setTimeout(function () { copyBtn.textContent = 'Kopieren'; }, 1600);
+        } catch (_) {
+          copyBtn.textContent = 'Nicht möglich';
+        }
+        document.body.removeChild(ta);
+      }
+
+      if (reloadBtn) {
+        reloadBtn.addEventListener('click', function () {
+          window.location.reload();
+        });
+      }
+
+      if (closeBtn) {
+        closeBtn.addEventListener('click', function () {
+          banner.hidden = true;
+        });
+      }
+    })();
+  </script>
+
+  <!-- Main Game Canvas -->
+  <canvas id="game-canvas" aria-label="Ridge Rush Spielfeld"></canvas>
+
+  <!-- Gameplay HUD -->
+  <div id="hud" class="hud" hidden>
+    <div class="hud-top">
+      <!-- Top-Left: Fuel + Coins -->
+      <div class="hud-group hud-left">
+        <div id="fuel-widget" class="fuel-pill" aria-label="Benzinstand">
+          <svg class="hud-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="6" width="12" height="14" rx="2" fill="#e63946" stroke="#1b222c" stroke-width="2.2"/>
+            <rect x="7.5" y="8.5" width="7" height="3.2" rx="1" fill="#ff7580" stroke="#1b222c" stroke-width="1.4"/>
+            <rect x="13" y="3" width="3.5" height="3.5" rx="0.8" fill="#ffd166" stroke="#1b222c" stroke-width="1.8"/>
+            <path d="M11 13.5 C12.8 15.2 12.6 17.6 11 17.6 C9.4 17.6 9.2 15.2 11 13.5 Z" fill="#fff7e6"/>
+          </svg>
+          <div class="fuel-track">
+            <div id="fuel-fill" class="fuel-fill"></div>
+          </div>
+          <span id="fuel-pct" class="fuel-pct">100%</span>
+        </div>
+
+        <div class="stat-pill coin-pill" aria-label="Münzen">
+          <span class="coin-dot" aria-hidden="true">C</span>
+          <span id="hud-coins">0</span>
+        </div>
+      </div>
+
+      <!-- Top-Center: Distance + Best -->
+      <div class="hud-group hud-center">
+        <div class="distance-card">
+          <span id="hud-distance" class="distance-value">0 m</span>
+          <span id="hud-best" class="distance-best">Best: 0 m</span>
+        </div>
+      </div>
+
+      <!-- Top-Right: Seed + Mute + Pause -->
+      <div class="hud-group hud-right">
+        <div class="stat-pill seed-pill" title="Aktueller Strecken-Seed">
+          #<span id="hud-seed">000000</span>
+        </div>
+        <button id="btn-mute" type="button" class="icon-btn" aria-label="Ton stummschalten" title="Ton an/aus (M)">
+          <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9h4l5-4v14l-5-4H4z" fill="#1b222c"/>
+            <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="#1b222c" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9h4l5-4v14l-5-4H4z" fill="#e63946"/>
+            <path d="M16.5 9l5 6M21.5 9l-5 6" fill="none" stroke="#e63946" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button id="btn-pause" type="button" class="icon-btn" aria-label="Pause" title="Pause (P / Esc)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6" y="5" width="4.5" height="14" rx="1.4" fill="#1b222c"/>
+            <rect x="13.5" y="5" width="4.5" height="14" rx="1.4" fill="#1b222c"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- HUD Toast Container (Flips, Air Time, Fuel, Record) -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Bottom Controls: Brake Pedal, Compact RPM/Speed Gauge, Gas Pedal -->
+    <div class="hud-bottom">
+      <button id="pedal-brake" type="button" class="pedal pedal-brake" aria-label="Bremse / Rückwärts / Frontflip">
+        <span class="pedal-tread" aria-hidden="true"></span>
+        <span class="pedal-label">BREMSE</span>
+        <span class="pedal-sub">◄ A / ←</span>
+      </button>
+
+      <div id="tacho" class="tacho" aria-label="Drehzahl und Tempo">
+        <svg viewBox="0 0 120 74" class="tacho-svg" aria-hidden="true">
+          <path d="M16 62 A44 44 0 0 1 104 62" fill="none" stroke="#dbe5ee" stroke-width="11" stroke-linecap="round"/>
+          <path id="tacho-arc" d="M16 62 A44 44 0 0 1 104 62" fill="none" stroke="#56be44" stroke-width="11" stroke-linecap="round" stroke-dasharray="138.2" stroke-dashoffset="138.2"/>
+          <g id="tacho-needle" transform="rotate(-90 60 62)">
+            <line x1="60" y1="62" x2="60" y2="24" stroke="#e63946" stroke-width="4" stroke-linecap="round"/>
+          </g>
+          <circle cx="60" cy="62" r="7" fill="#1b222c"/>
+        </svg>
+        <div class="tacho-readout">
+          <span id="hud-speed">0</span>
+          <small>km/h</small>
+        </div>
+      </div>
+
+      <button id="pedal-gas" type="button" class="pedal pedal-gas" aria-label="Gas / Backflip">
+        <span class="pedal-tread" aria-hidden="true"></span>
+        <span class="pedal-label">GAS</span>
+        <span class="pedal-sub">D / → ►</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Start Overlay (live rendered scene visible behind) -->
+  <section id="overlay-start" class="overlay" aria-label="Startbildschirm">
+    <div class="panel start-panel">
+      <div class="biome-tag">ALPEN-WIESEN · PHASE 1</div>
+      <h1 class="game-title">RIDGE RUSH</h1>
+
+      <div class="summary-row">
+        <div class="mini-stat">
+          <span class="mini-label">BESTWEITE</span>
+          <strong id="start-best">0 m</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">MÜNZEN</span>
+          <strong id="start-coins">0</strong>
+        </div>
+        <div class="mini-stat seed-mini">
+          <span class="mini-label">SEED</span>
+          <div class="seed-inline">
+            <strong id="start-seed">000000</strong>
+            <button id="btn-seed-reroll" type="button" class="tiny-btn" title="Neuen Seed würfeln" aria-label="Neuen Seed würfeln">↻</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-actions">
+        <button id="btn-start" type="button" class="btn btn-green btn-lg">START</button>
+        <button id="btn-start-mute" type="button" class="btn btn-light btn-md" aria-label="Ton umschalten">Ton: AN</button>
+      </div>
+      <p class="controls-hint">Steuerung: Pedale oder A/D bzw. Pfeiltasten · R Neustart · P Pause</p>
+    </div>
+  </section>
+
+  <!-- Pause Overlay -->
+  <section id="overlay-pause" class="overlay" hidden aria-label="Pause">
+    <div class="panel">
+      <h2 class="panel-title">PAUSE</h2>
+      <p class="panel-subtitle">Seed #<span id="pause-seed">000000</span></p>
+      <div class="panel-actions vertical">
+        <button id="btn-resume" type="button" class="btn btn-green btn-lg">WEITER</button>
+        <button id="btn-pause-restart" type="button" class="btn btn-amber btn-md">Neu starten</button>
+        <button id="btn-pause-new-seed" type="button" class="btn btn-light btn-md">Neuer Seed</button>
+        <button id="btn-pause-mute" type="button" class="btn btn-light btn-md">Ton: AN</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Game Over Overlay -->
+  <section id="overlay-gameover" class="overlay" hidden aria-label="Rennende">
+    <div class="panel gameover-panel">
+      <div id="gameover-record" class="record-badge" hidden>NEUER REKORD!</div>
+      <h2 id="gameover-reason" class="panel-title reason-title">GENICKBRUCH!</h2>
+      <p id="gameover-quote" class="panel-quote">Landung: 2/10</p>
+
+      <div class="summary-grid">
+        <div class="mini-stat">
+          <span class="mini-label">DISTANZ</span>
+          <strong id="go-distance">0 m</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">BESTWEITE</span>
+          <strong id="go-best">0 m</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">RUN-COINS</span>
+          <strong id="go-run-coins">0</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">GESAMT</span>
+          <strong id="go-total-coins">0</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">FLIPS</span>
+          <strong id="go-flips">0</strong>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">SEED</span>
+          <strong id="go-seed">000000</strong>
+        </div>
+      </div>
+
+      <div class="panel-actions">
+        <button id="btn-restart" type="button" class="btn btn-green btn-lg">NOCHMAL (R)</button>
+        <button id="btn-go-new-seed" type="button" class="btn btn-amber btn-md">Neuer Seed</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Portrait Orientation Prompt -->
+  <div id="overlay-portrait" class="overlay-portrait" aria-live="polite">
+    <div class="portrait-card">
+      <svg class="rotate-icon" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="20" y="10" width="24" height="44" rx="5" fill="#fffdf7" stroke="#1b222c" stroke-width="4"/>
+        <circle cx="32" cy="46" r="2.6" fill="#1b222c"/>
+        <path d="M50 22 A18 18 0 0 1 48 44" fill="none" stroke="#e63946" stroke-width="4" stroke-linecap="round"/>
+        <polygon points="46,16 56,22 46,27" fill="#e63946"/>
+      </svg>
+      <h2>Bitte Gerät drehen</h2>
+      <p>Ridge Rush spielt sich am besten im Querformat.</p>
+    </div>
+  </div>
+
+  <!-- Local Planck.js physics engine (zero runtime CDN dependency) -->
+  <script src="./lib/planck.min.js" onerror="window.__showRidgeRushError && window.__showRidgeRushError('Planck.js konnte nicht geladen werden', 'Datei ./lib/planck.min.js fehlt oder konnte nicht geladen werden.\nDownload: https://github.com/piqnt/planck.js (dist/planck.min.js -> ./lib/planck.min.js)')"></script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
